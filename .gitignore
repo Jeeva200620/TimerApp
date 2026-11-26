@@ -1,0 +1,21 @@
+# APKs, bundles, and build outputs
+*.apk
+*.aab
+**/build/
+.gradle/
+.cxx/
+.externalNativeBuild/
+
+# Signing keys & secrets (never commit)
+*.jks
+*.keystore
+keystore.properties
+JapaTracker/app/keystore/
+
+# Personal notes & local environment files
+personal use  timer app two additio.txt
+**/local.properties
+.vscode/
+.idea/
+*.iml
+.DS_Store

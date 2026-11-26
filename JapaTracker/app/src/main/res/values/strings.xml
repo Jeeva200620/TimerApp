@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Japa Tracker</string>
+    <string name="widget_description">Offline Japa timer and repetition counter (X / 600,000)</string>
+</resources>
