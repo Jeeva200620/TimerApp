@@ -13,6 +13,7 @@ import com.example.japatracker.MainActivity
 import com.example.japatracker.R
 import com.example.japatracker.data.TimerStatus
 import com.example.japatracker.domain.JapaCalculator
+import com.example.japatracker.service.AlarmSoundPlayer
 import com.example.japatracker.service.TimerCoordinator
 
 class JapaWidgetProvider : AppWidgetProvider() {
@@ -32,10 +33,12 @@ class JapaWidgetProvider : AppWidgetProvider() {
         val coordinator = TimerCoordinator.getInstance(context)
         when (intent.action) {
             ACTION_WIDGET_TOGGLE -> {
+                AlarmSoundPlayer.stop(context)
                 coordinator.completeIfDue()
                 coordinator.toggleStartPauseResume()
             }
             ACTION_WIDGET_RESET -> {
+                AlarmSoundPlayer.stop(context)
                 coordinator.reset()
             }
         }

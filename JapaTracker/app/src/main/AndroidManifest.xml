@@ -45,6 +45,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".service.AlarmActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".service.BootCompletedReceiver"
             android:exported="false">
             <intent-filter>
@@ -54,7 +58,8 @@
 
         <receiver
             android:name=".widget.JapaWidgetProvider"
-            android:exported="true">
+            android:exported="true"
+            android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.example.japatracker.ACTION_WIDGET_TOGGLE" />

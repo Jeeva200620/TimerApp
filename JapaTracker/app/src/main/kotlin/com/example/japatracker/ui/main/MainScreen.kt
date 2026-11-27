@@ -1,5 +1,11 @@
 package com.example.japatracker.ui.main
 
+import android.app.NotificationManager
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,22 +39,29 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.japatracker.data.CsvBackupManager
 import com.example.japatracker.data.SessionRecord
 import com.example.japatracker.data.TimerStatus
 import com.example.japatracker.domain.JapaCalculator
+import com.example.japatracker.service.AlarmSoundPlayer
+import com.example.japatracker.service.AndroidTimerPlatformHooks
 import com.example.japatracker.service.TimerCoordinator
+import com.example.japatracker.widget.JapaWidgetProvider
 import kotlinx.coroutines.delay
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -68,10 +80,46 @@ private val PRESETS = listOf(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MainScreen(coordinator: TimerCoordinator) {
+    val context = LocalContext.current
     val snapshot by coordinator.snapshot.collectAsState()
     val state = snapshot.timerState
     var remainingMs by remember(state.status, state.selectedDurationSec, state.remainingMs, state.targetEndWallMs) {
         mutableLongStateOf(coordinator.getRemainingMs())
+    }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val sessions = coordinator.getAllSessions()
+                val csv = CsvBackupManager.exportCsv(sessions)
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(csv.toByteArray(Charsets.UTF_8))
+                }
+                statusMessage = "Exported ${sessions.size} sessions to CSV."
+            }.onFailure {
+                statusMessage = "Could not export CSV: ${it.localizedMessage ?: "unknown error"}"
+            }
+        }
+    }
+
+    val importCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.use { input ->
+                    input.bufferedReader(Charsets.UTF_8).readText()
+                } ?: ""
+                val parsed = CsvBackupManager.parseCsv(text)
+                val added = coordinator.importSessions(parsed)
+                statusMessage = "Restored $added new sessions (${parsed.size - added} already present)."
+            }.onFailure {
+                statusMessage = "Could not import CSV: ${it.localizedMessage ?: "invalid file"}"
+            }
+        }
     }
 
     LaunchedEffect(state.status, state.targetEndWallMs) {
@@ -143,8 +191,13 @@ fun MainScreen(coordinator: TimerCoordinator) {
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.weight(1f)
                             )
-                            TextButton(onClick = { coordinator.clearCompletionBanner() }) {
-                                Text("OK")
+                            TextButton(onClick = {
+                                AlarmSoundPlayer.stop(context)
+                                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                                nm.cancel(AndroidTimerPlatformHooks.NOTIFICATION_COMPLETED_ID)
+                                coordinator.clearCompletionBanner()
+                            }) {
+                                Text("Stop / OK")
                             }
                         }
                     }
@@ -215,7 +268,10 @@ fun MainScreen(coordinator: TimerCoordinator) {
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Button(
-                                onClick = { coordinator.toggleStartPauseResume() },
+                                onClick = {
+                                    AlarmSoundPlayer.stop(context)
+                                    coordinator.toggleStartPauseResume()
+                                },
                                 modifier = Modifier
                                     .weight(1.6f)
                                     .height(52.dp),
@@ -233,7 +289,10 @@ fun MainScreen(coordinator: TimerCoordinator) {
                             }
 
                             OutlinedButton(
-                                onClick = { coordinator.reset() },
+                                onClick = {
+                                    AlarmSoundPlayer.stop(context)
+                                    coordinator.reset()
+                                },
                                 enabled = state.status != TimerStatus.IDLE,
                                 modifier = Modifier
                                     .weight(1f)
@@ -306,7 +365,7 @@ fun MainScreen(coordinator: TimerCoordinator) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Gentle chime + vibration on completion",
+                                text = "Radial alarm + vibration on completion",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -314,6 +373,64 @@ fun MainScreen(coordinator: TimerCoordinator) {
                                 checked = state.soundEnabled,
                                 onCheckedChange = { coordinator.setSoundEnabled(it) }
                             )
+                        }
+                    }
+                }
+            }
+
+            item {
+                HomeScreenWidgetCard(
+                    onPinClick = {
+                        val manager = AppWidgetManager.getInstance(context)
+                        val provider = ComponentName(context, JapaWidgetProvider::class.java)
+                        if (manager.isRequestPinAppWidgetSupported) {
+                            val requested = manager.requestPinAppWidget(provider, null, null)
+                            statusMessage = if (requested) {
+                                "Confirm the prompt to place Japa Tracker on your home screen."
+                            } else {
+                                "Long-press your home screen → Widgets → Japa Tracker."
+                            }
+                        } else {
+                            statusMessage = "Long-press your home screen → Widgets → Japa Tracker."
+                        }
+                    }
+                )
+            }
+
+            item {
+                OfflineBackupCard(
+                    onExportClick = {
+                        exportCsvLauncher.launch("japa_backup_${LocalDate.now()}.csv")
+                    },
+                    onImportClick = {
+                        importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "*/*"))
+                    }
+                )
+            }
+
+            if (statusMessage != null) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = statusMessage ?: "",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { statusMessage = null }) {
+                                Text("Dismiss")
+                            }
                         }
                     }
                 }
@@ -348,6 +465,93 @@ fun MainScreen(coordinator: TimerCoordinator) {
             }
 
             item { Spacer(modifier = Modifier.height(12.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun HomeScreenWidgetCard(onPinClick: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Home-Screen Widget",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Control timer & view X / 600,000 directly on your home screen.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Button(
+                onClick = onPinClick,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Add Widget")
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflineBackupCard(
+    onExportClick: () -> Unit,
+    onImportClick: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Text(
+                text = "Offline Backup (CSV Spreadsheet)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Save a local .csv file (opens in Excel / Sheets) or restore sessions without internet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onExportClick,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Export CSV")
+                }
+                OutlinedButton(
+                    onClick = onImportClick,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Import CSV")
+                }
+            }
         }
     }
 }

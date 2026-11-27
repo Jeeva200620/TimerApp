@@ -11,6 +11,7 @@ interface SessionRepository {
     fun getDailyRepetitions(localDate: String): Long
     fun getDailySessionCount(localDate: String): Int
     fun getRecentSessions(limit: Int = 50): List<SessionRecord>
+    fun getAllSessions(): List<SessionRecord>
 }
 
 class JapaDatabaseHelper(context: Context) :
@@ -86,6 +87,31 @@ class JapaDatabaseHelper(context: Context) :
             LIMIT ?
             """.trimIndent(),
             arrayOf(limit.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(
+                    SessionRecord(
+                        sessionId = cursor.getString(0),
+                        completedAtEpochMs = cursor.getLong(1),
+                        localDate = cursor.getString(2),
+                        durationSeconds = cursor.getInt(3),
+                        repetitions = cursor.getInt(4)
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    override fun getAllSessions(): List<SessionRecord> {
+        val result = mutableListOf<SessionRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT $COL_SESSION_ID, $COL_COMPLETED_AT_MS, $COL_LOCAL_DATE, $COL_DURATION_SECONDS, $COL_REPETITIONS
+            FROM $TABLE_SESSIONS
+            ORDER BY $COL_COMPLETED_AT_MS ASC
+            """.trimIndent(),
+            null
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 result.add(

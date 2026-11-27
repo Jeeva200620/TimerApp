@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -87,14 +86,7 @@ class AndroidTimerPlatformHooks(private val context: Context) : TimerPlatformHoo
     }
 
     private fun playGentleChime() {
-        runCatching {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val ringtone = RingtoneManager.getRingtone(context, uri)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                ringtone?.volume = 0.6f
-            }
-            ringtone?.play()
-        }
+        AlarmSoundPlayer.play(context)
     }
 
     private fun vibrateGently() {
@@ -121,6 +113,14 @@ class AndroidTimerPlatformHooks(private val context: Context) : TimerPlatformHoo
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val stopAlarmIntent = PendingIntent.getBroadcast(
+            context,
+            101,
+            Intent(context, AlarmActionReceiver::class.java).apply {
+                action = AlarmActionReceiver.ACTION_STOP_ALARM
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = NotificationCompat.Builder(context, CHANNEL_COMPLETED)
             .setSmallIcon(R.drawable.ic_japa_timer)
             .setContentTitle("Japa Session Complete")
@@ -128,6 +128,8 @@ class AndroidTimerPlatformHooks(private val context: Context) : TimerPlatformHoo
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(openIntent)
+            .setDeleteIntent(stopAlarmIntent)
+            .addAction(0, "Stop Alarm", stopAlarmIntent)
             .build()
         manager.notify(NOTIFICATION_COMPLETED_ID, notification)
     }
@@ -137,7 +139,7 @@ class AndroidTimerPlatformHooks(private val context: Context) : TimerPlatformHoo
         const val CHANNEL_ONGOING = "japa_timer_ongoing"
         const val CHANNEL_COMPLETED = "japa_timer_completed"
         const val NOTIFICATION_ONGOING_ID = 1001
-        private const val NOTIFICATION_COMPLETED_ID = 1002
+        const val NOTIFICATION_COMPLETED_ID = 1002
         private const val ALARM_REQUEST_CODE = 2001
 
         fun ensureNotificationChannels(context: Context) {

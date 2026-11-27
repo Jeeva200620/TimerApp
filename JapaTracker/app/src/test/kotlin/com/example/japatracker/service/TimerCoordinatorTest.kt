@@ -30,6 +30,9 @@ class TimerCoordinatorTest {
 
         override fun getRecentSessions(limit: Int): List<SessionRecord> =
             records.values.sortedByDescending { it.completedAtEpochMs }.take(limit)
+
+        override fun getAllSessions(): List<SessionRecord> =
+            records.values.sortedBy { it.completedAtEpochMs }
     }
 
     private class InMemoryStateStore : TimerStateStore {

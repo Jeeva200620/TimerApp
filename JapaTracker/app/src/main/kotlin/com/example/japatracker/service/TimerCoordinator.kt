@@ -186,6 +186,26 @@ class TimerCoordinator(
         }
     }
 
+    fun getAllSessions(): List<SessionRecord> = synchronized(lock) {
+        repository.getAllSessions()
+    }
+
+    fun importSessions(records: List<SessionRecord>): Int {
+        var importedCount = 0
+        synchronized(lock) {
+            for (record in records) {
+                if (repository.insertSessionIgnoreDuplicate(record)) {
+                    importedCount++
+                }
+            }
+            if (importedCount > 0) {
+                _snapshot.value = buildSnapshot(stateStore.load(), _snapshot.value.lastCompletedReps)
+                hooks.onStateUpdated()
+            }
+        }
+        return importedCount
+    }
+
     private fun startLocked() {
         val current = stateStore.load()
         if (current.status == TimerStatus.RUNNING) return
